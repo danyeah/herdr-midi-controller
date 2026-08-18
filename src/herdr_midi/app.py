@@ -1,0 +1,89 @@
+import asyncio
+import logging
+from threading import Lock
+
+from .models import AgentInfo, AgentState
+from .padmap import PadMap
+
+log = logging.getLogger(__name__)
+
+
+class BridgeApp:
+    def __init__(self, config, controller, adapter, focus):
+        self.config, self.controller, self.adapter, self.focus = config, controller, adapter, focus
+        self._pad_map = PadMap()
+        self._agents: dict[int, AgentInfo] = {}
+        self._pressed: set[int] = set()
+        self._lock = Lock()
+        self._loop = None
+        self._tick = 0
+
+    async def run(self):
+        self._loop = asyncio.get_running_loop()
+        self.controller.open(self._on_pad)
+        try:
+            while True:
+                await self.poll()
+                await asyncio.sleep(self.config.herdr.poll_interval_seconds)
+        finally:
+            self.controller.close()
+
+    async def poll(self):
+        try:
+            agents = await asyncio.to_thread(self.adapter.list_agents)
+        except Exception as exc:  # noqa: BLE001 - keep the hardware bridge alive on adapter failures
+            log.error("Impossibile leggere herdr: %s", exc)
+            self._paint_error()
+            return
+        slot_of = self._pad_map.update([agent.pane_id for agent in agents])
+        by_pane = {agent.pane_id: agent for agent in agents}
+        with self._lock:
+            self._agents = {slot: by_pane[pane_id] for pane_id, slot in slot_of.items()}
+            occupied = dict(self._agents)
+        self._tick += 1
+        alt = bool(self._tick % 2)
+        working = 0
+        for slot in range(16):
+            info = occupied.get(slot)
+            self.controller.set_led(slot, info.state if info else AgentState.EMPTY, alt)
+            working += info is not None and info.state == AgentState.WORKING
+        self.controller.set_display(working)
+
+    def _paint_error(self):
+        error_velocity = self.config.midi.led_velocities.get("error", 6)
+        with self._lock:
+            occupied_slots = list(self._agents)
+        for slot in occupied_slots:
+            self.controller.set_raw(slot, error_velocity)
+
+    def _on_pad(self, slot, pressed):
+        if self._loop is None:
+            return
+        with self._lock:
+            if pressed:
+                if slot in self._pressed:
+                    return
+                self._pressed.add(slot)
+            else:
+                self._pressed.discard(slot)
+                return
+        asyncio.run_coroutine_threadsafe(self._on_pad_event(slot), self._loop)
+
+    async def _on_pad_event(self, slot):
+        with self._lock:
+            info = self._agents.get(slot)
+        if info is None:
+            return
+        await asyncio.gather(self._focus_remote(info.pane_id), self._raise_desktop())
+
+    async def _focus_remote(self, pane_id):
+        try:
+            await asyncio.to_thread(self.adapter.focus_agent, pane_id)
+        except Exception as exc:  # noqa: BLE001 - a failed leg must not affect the other leg
+            log.error("Impossibile impostare il focus herdr su %s: %s", pane_id, exc)
+
+    async def _raise_desktop(self):
+        try:
+            await asyncio.to_thread(self.focus.raise_window)
+        except Exception as exc:  # noqa: BLE001 - a failed leg must not affect the other leg
+            log.error("Impossibile attivare la finestra desktop: %s", exc)

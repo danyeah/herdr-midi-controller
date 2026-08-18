@@ -6,7 +6,7 @@ MAX_SLOTS = 16
 
 
 class PadMap:
-    def __init__(self):
+    def __init__(self) -> None:
         self._slots: dict[str, int] = {}
 
     def update(self, pane_ids: list[str]) -> dict[str, int]:

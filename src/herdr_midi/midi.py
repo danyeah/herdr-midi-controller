@@ -6,7 +6,7 @@ from .config import MidiConfig
 from .models import AgentState
 
 
-def list_ports():
+def list_ports() -> tuple[list[str], list[str]]:
     return list(mido.get_input_names()), list(mido.get_output_names())
 
 

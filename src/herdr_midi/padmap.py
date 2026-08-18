@@ -16,11 +16,14 @@ class PadMap:
                 del self._slots[pane_id]
         used = set(self._slots.values())
         free = sorted(set(range(MAX_SLOTS)) - used)
+        warned = False
         for pane_id in pane_ids:
             if pane_id in self._slots:
                 continue
             if not free:
-                log.warning("Troppi agenti attivi: %s non ha uno slot libero", pane_id)
+                if not warned:
+                    log.warning("Troppi agenti attivi: non ci sono slot liberi")
+                    warned = True
                 continue
             self._slots[pane_id] = free.pop(0)
         return dict(self._slots)

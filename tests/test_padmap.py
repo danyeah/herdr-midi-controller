@@ -1,3 +1,5 @@
+import logging
+
 from herdr_midi.padmap import PadMap
 
 
@@ -46,3 +48,15 @@ def test_restart_reshuffles_from_empty():
     slots = fresh.update(["w2:p1"])
 
     assert slots == {"w2:p1": 0}
+
+
+def test_overflow_logs_warning_once_per_update_call(caplog):
+    pad_map = PadMap()
+    pane_ids = [f"w{i}:p1" for i in range(17)]
+
+    with caplog.at_level(logging.WARNING):
+        slots = pad_map.update(pane_ids)
+
+    assert len(slots) == 16
+    assert len(caplog.records) == 1
+    assert "Troppi agenti attivi" in caplog.text

@@ -1,6 +1,7 @@
 import argparse
 import asyncio
 import logging
+import signal
 import time
 from pathlib import Path
 
@@ -12,6 +13,10 @@ from .config import load_config
 from .focus import GhosttyFocus
 from .midi import F1Controller, list_ports
 from .models import AgentState
+
+
+def _on_sigterm(signum, frame):
+    raise KeyboardInterrupt
 
 
 def parser():
@@ -66,6 +71,7 @@ def main():
 
     adapter = MockAdapter() if (args.mock or config.herdr.adapter == "mock") else HerdrAdapter(config.herdr)
     app = BridgeApp(config, F1Controller(config.midi), adapter, GhosttyFocus(config.desktop, config.herdr.focus_timeout_seconds))
+    signal.signal(signal.SIGTERM, _on_sigterm)
     try:
         asyncio.run(app.run())
     except KeyboardInterrupt:

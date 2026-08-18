@@ -31,9 +31,14 @@ class HerdrAdapter:
         except json.JSONDecodeError as exc:
             self._register_failure()
             raise RuntimeError(f"Risposta herdr non valida: {completed.stdout.strip() or completed.stderr.strip()}") from exc
+        try:
+            agents_raw = payload.get("result", {}).get("agents", [])
+            agents = [self._parse_agent(entry) for entry in agents_raw if isinstance(entry, dict) and "agent" in entry]
+        except ValueError as exc:
+            self._register_failure()
+            raise RuntimeError(f"Stato agente non riconosciuto: {exc}") from exc
         self._consecutive_failures = 0
-        agents_raw = payload.get("result", {}).get("agents", [])
-        return [self._parse_agent(entry) for entry in agents_raw if isinstance(entry, dict) and "agent" in entry]
+        return agents
 
     @staticmethod
     def _parse_agent(entry: dict) -> AgentInfo:

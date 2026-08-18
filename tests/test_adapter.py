@@ -135,6 +135,26 @@ def test_focus_agent_succeeds_silently_on_zero_exit():
     adapter.focus_agent("w5:p1")  # must not raise
 
 
+def test_list_agents_raises_on_unrecognized_agent_status_and_counts_failure():
+    adapter = object.__new__(HerdrAdapter)
+    adapter.config = make_config(failures_before_reconnect=3)
+    adapter._consecutive_failures = 0
+    payload = (
+        '{"id":"cli:agent:list","result":{"agents":['
+        '{"pane_id":"w5:p1","agent":"claude","agent_status":"bogus"}'
+        ']}}'
+    )
+    adapter._run = lambda *args, timeout: stub_completed(stdout=payload)
+
+    try:
+        adapter.list_agents()
+        raised = False
+    except RuntimeError:
+        raised = True
+    assert raised
+    assert adapter._consecutive_failures == 1
+
+
 def test_mock_adapter_returns_static_agents_and_accepts_focus():
     adapter = MockAdapter()
 

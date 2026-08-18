@@ -135,7 +135,11 @@ def test_focus_agent_succeeds_silently_on_zero_exit():
     adapter.focus_agent("w5:p1")  # must not raise
 
 
-def test_list_agents_raises_on_unrecognized_agent_status_and_counts_failure():
+def test_list_agents_raises_on_unrecognized_agent_status_without_counting_failure():
+    # An unrecognized agent_status is a protocol/data problem, not a transport
+    # problem: it must not feed _register_failure()'s mux-reset threshold, or a
+    # single persistently-malformed agent would force a full SSH mux reset
+    # every few poll cycles indefinitely.
     adapter = object.__new__(HerdrAdapter)
     adapter.config = make_config(failures_before_reconnect=3)
     adapter._consecutive_failures = 0
@@ -152,7 +156,48 @@ def test_list_agents_raises_on_unrecognized_agent_status_and_counts_failure():
     except RuntimeError:
         raised = True
     assert raised
-    assert adapter._consecutive_failures == 1
+    assert adapter._consecutive_failures == 0
+
+
+def test_list_agents_raises_on_missing_key_without_counting_failure():
+    # A missing pane_id/agent key inside an otherwise well-formed payload is
+    # also a protocol/data problem, not a transport problem.
+    adapter = object.__new__(HerdrAdapter)
+    adapter.config = make_config(failures_before_reconnect=3)
+    adapter._consecutive_failures = 0
+    payload = (
+        '{"id":"cli:agent:list","result":{"agents":['
+        '{"agent":"claude","agent_status":"working"}'
+        ']}}'
+    )
+    adapter._run = lambda *args, timeout: stub_completed(stdout=payload)
+
+    try:
+        adapter.list_agents()
+        raised = False
+    except RuntimeError:
+        raised = True
+    assert raised
+    assert adapter._consecutive_failures == 0
+
+
+def test_list_agents_filters_entry_with_agent_explicitly_none():
+    # entry.get("agent") truthiness-checks correctly whether the key is
+    # omitted or present-but-null; "agent" in entry would wrongly let a
+    # {"agent": null} entry through and produce a phantom pad.
+    adapter = object.__new__(HerdrAdapter)
+    adapter.config = make_config()
+    adapter._consecutive_failures = 0
+    payload = (
+        '{"id":"cli:agent:list","result":{"agents":['
+        '{"pane_id":"w5:p1","agent":null,"agent_status":"working"}'
+        ']}}'
+    )
+    adapter._run = lambda *args, timeout: stub_completed(stdout=payload)
+
+    agents = adapter.list_agents()
+
+    assert agents == []
 
 
 def test_mock_adapter_returns_static_agents_and_accepts_focus():

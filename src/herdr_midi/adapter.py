@@ -33,9 +33,13 @@ class HerdrAdapter:
             raise RuntimeError(f"Risposta herdr non valida: {completed.stdout.strip() or completed.stderr.strip()}") from exc
         try:
             agents_raw = payload.get("result", {}).get("agents", [])
-            agents = [self._parse_agent(entry) for entry in agents_raw if isinstance(entry, dict) and "agent" in entry]
-        except ValueError as exc:
-            self._register_failure()
+            agents = [self._parse_agent(entry) for entry in agents_raw if isinstance(entry, dict) and entry.get("agent")]
+        except (ValueError, KeyError) as exc:
+            # A parsed-but-malformed payload (unrecognized agent_status, or a
+            # missing pane_id/agent key) is a protocol/data problem, not a
+            # transport problem: it must not count toward _register_failure()'s
+            # mux-reset threshold, or one persistently-malformed agent would
+            # force a full SSH mux reset every few poll cycles indefinitely.
             raise RuntimeError(f"Stato agente non riconosciuto: {exc}") from exc
         self._consecutive_failures = 0
         return agents

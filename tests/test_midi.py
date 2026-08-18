@@ -1,3 +1,5 @@
+import mido
+
 from herdr_midi.config import MidiConfig
 from herdr_midi.midi import F1Controller
 from herdr_midi.models import AgentState
@@ -74,3 +76,69 @@ def test_all_off_paints_every_slot_off():
 
     assert len(controller._output.messages) == 16
     assert all(message.velocity == 0 for message in controller._output.messages)
+
+
+class _Message:
+    def __init__(self, type, channel, note, velocity):
+        self.type = type
+        self.channel = channel
+        self.note = note
+        self.velocity = velocity
+
+
+def test_open_dispatches_note_on_velocity_positive_as_press_and_filters_channel(monkeypatch):
+    controller = object.__new__(F1Controller)
+    controller.config = make_config(channel=0, pad_notes=tuple(range(10, 26)))
+    controller.output_name = "F1 out"
+    controller.input_name = "F1 in"
+    controller._note_to_slot = {note: slot for slot, note in enumerate(controller.config.pad_notes)}
+
+    captured = {}
+    monkeypatch.setattr(mido, "open_output", lambda name: StubOutput())
+
+    def fake_open_input(name, callback):
+        captured["on_message"] = callback
+        return object()
+
+    monkeypatch.setattr(mido, "open_input", fake_open_input)
+
+    received = []
+    controller.open(lambda slot, pressed: received.append((slot, pressed)))
+
+    on_message = captured["on_message"]
+    on_message(_Message("note_on", 0, 10, 100))  # slot 0 press
+    on_message(_Message("note_on", 0, 10, 0))  # velocity 0 note_on means release
+    on_message(_Message("note_off", 0, 11, 64))  # slot 1 release
+    on_message(_Message("note_on", 1, 12, 100))  # wrong channel, filtered out
+    on_message(_Message("control_change", 0, 10, 100))  # wrong type, filtered out
+    on_message(_Message("note_on", 0, 999, 100))  # unmapped note, filtered out
+
+    assert received == [(0, True), (0, False), (1, False)]
+
+
+def test_close_blanks_leds_then_zeroes_display_then_closes_ports():
+    order = []
+
+    class RecordingOutput:
+        def send(self, message):
+            order.append(("send", message.type))
+
+        def close(self):
+            order.append(("output_close",))
+
+    class RecordingInput:
+        def close(self):
+            order.append(("input_close",))
+
+    controller = object.__new__(F1Controller)
+    controller.config = make_config(led_velocities={"off": 0})
+    controller._output = RecordingOutput()
+    controller._input = RecordingInput()
+
+    controller.close()
+
+    # all_off() sends 16 note_on messages, then set_display(0) sends one
+    # control_change, then the input port closes, then the output port closes.
+    assert order[:16] == [("send", "note_on")] * 16
+    assert order[16] == ("send", "control_change")
+    assert order[17:] == [("input_close",), ("output_close",)]

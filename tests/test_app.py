@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 from types import SimpleNamespace
 
 from herdr_midi.app import BridgeApp
@@ -11,6 +12,9 @@ class StubController:
         self.alt = {}
         self.raw = {}
         self.display = None
+        self.opened_with = None
+        self.closed = False
+        self.all_off_called = False
 
     def set_led(self, slot, state, alt=False):
         self.leds[slot] = state
@@ -21,6 +25,15 @@ class StubController:
 
     def set_display(self, value):
         self.display = value
+
+    def open(self, callback):
+        self.opened_with = callback
+
+    def close(self):
+        self.closed = True
+
+    def all_off(self):
+        self.all_off_called = True
 
 
 class StubAdapter:
@@ -153,3 +166,32 @@ def test_on_pad_dedups_repeated_note_on_until_note_off(monkeypatch):
     app._on_pad(0, True)  # press again now schedules
 
     assert len(scheduled) == 2
+
+
+def test_run_opens_controller_with_pad_callback_and_closes_on_cancel():
+    controller = StubController()
+    config = SimpleNamespace(
+        midi=SimpleNamespace(led_velocities={"error": 6}),
+        herdr=SimpleNamespace(poll_interval_seconds=0.01),
+    )
+    app = BridgeApp(config, controller, StubAdapter([]), StubFocus())
+
+    async def scenario():
+        task = asyncio.create_task(app.run())
+        await asyncio.sleep(0.05)
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+
+    asyncio.run(scenario())
+
+    assert controller.opened_with == app._on_pad
+    assert controller.closed is True
+    assert controller.all_off_called is True
+    # the poll pool was shut down: submitting further work must be refused
+    try:
+        app._poll_pool.submit(lambda: None)
+        shutdown = False
+    except RuntimeError:
+        shutdown = True
+    assert shutdown is True

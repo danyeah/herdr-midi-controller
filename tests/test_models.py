@@ -1,4 +1,4 @@
-from herdr_midi.models import AgentInfo, AgentState
+from herdr_midi.models import AgentInfo, AgentState, Tab
 
 
 def test_agent_state_values_match_herdr_statuses():
@@ -18,3 +18,10 @@ def test_agent_info_defaults():
     assert info.cwd is None
     assert info.terminal_title is None
     assert info.focused is False
+
+
+def test_tab_values():
+    assert Tab.LOCAL.value == "local"
+    assert Tab.REMOTE.value == "remote"
+    assert Tab("local") is Tab.LOCAL
+    assert Tab("remote") is Tab.REMOTE

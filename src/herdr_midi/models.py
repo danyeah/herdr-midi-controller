@@ -11,6 +11,11 @@ class AgentState(StrEnum):
     UNKNOWN = "unknown"
 
 
+class Tab(StrEnum):
+    LOCAL = "local"
+    REMOTE = "remote"
+
+
 @dataclass(frozen=True, slots=True)
 class AgentInfo:
     pane_id: str

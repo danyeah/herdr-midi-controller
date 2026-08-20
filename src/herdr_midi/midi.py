@@ -3,7 +3,7 @@ from collections.abc import Callable
 import mido
 
 from .config import MidiConfig
-from .models import AgentState
+from .models import AgentState, Tab
 
 
 def list_ports() -> tuple[list[str], list[str]]:
@@ -25,16 +25,22 @@ class F1Controller:
         self.output_name = _find(outputs, config.output_port_contains, "output")
         self._input = self._output = None
         self._note_to_slot = {note: slot for slot, note in enumerate(config.pad_notes)}
+        self._note_to_tab = {note: Tab(name) for name, note in config.button_notes.items()}
 
-    def open(self, callback: Callable[[int, bool], None]):
+    def open(self, pad_callback: Callable[[int, bool], None], button_callback: Callable[[Tab, bool], None]):
         self._output = mido.open_output(self.output_name)
 
         def on_message(message):
             if getattr(message, "channel", None) != self.config.channel or message.type not in {"note_on", "note_off"}:
                 return
+            pressed = message.type == "note_on" and message.velocity > 0
             slot = self._note_to_slot.get(message.note)
             if slot is not None:
-                callback(slot, message.type == "note_on" and message.velocity > 0)
+                pad_callback(slot, pressed)
+                return
+            tab = self._note_to_tab.get(message.note)
+            if tab is not None:
+                button_callback(tab, pressed)
 
         self._input = mido.open_input(self.input_name, callback=on_message)
 
@@ -50,6 +56,14 @@ class F1Controller:
         if velocity is None:
             velocity = self.config.led_velocities.get(key, 0)
         self.set_raw(slot, velocity)
+
+    def set_button_led(self, tab: Tab, status_key: str, active: bool):
+        if self._output is None:
+            return
+        table = self.config.button_led_velocities if active else self.config.button_led_velocities_dim
+        velocity = table.get(status_key, 0)
+        note = self.config.button_notes[tab.value]
+        self._output.send(mido.Message("note_on", channel=self.config.channel, note=note, velocity=velocity))
 
     def set_display(self, value: int):
         if self._output is None or self.config.display_cc is None:
@@ -68,6 +82,8 @@ class F1Controller:
     def all_off(self):
         for slot in range(16):
             self.set_led(slot, AgentState.EMPTY)
+        for tab in Tab:
+            self.set_button_led(tab, "off", False)
 
     def close(self):
         if self._output:

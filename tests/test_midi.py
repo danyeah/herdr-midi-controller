@@ -2,7 +2,7 @@ import mido
 
 from herdr_midi.config import MidiConfig
 from herdr_midi.midi import F1Controller
-from herdr_midi.models import AgentState
+from herdr_midi.models import AgentState, Tab
 
 
 class StubOutput:
@@ -22,6 +22,9 @@ def make_config(**overrides):
         "pad_notes": tuple(range(16)),
         "led_velocities": {},
         "led_velocities_blink": {},
+        "button_notes": {"local": 16, "remote": 17},
+        "button_led_velocities": {},
+        "button_led_velocities_dim": {},
     }
     defaults.update(overrides)
     return MidiConfig(**defaults)
@@ -74,7 +77,7 @@ def test_all_off_paints_every_slot_off():
 
     controller.all_off()
 
-    assert len(controller._output.messages) == 16
+    assert len(controller._output.messages) == 18  # 16 pads + 2 buttons
     assert all(message.velocity == 0 for message in controller._output.messages)
 
 
@@ -88,10 +91,11 @@ class _Message:
 
 def test_open_dispatches_note_on_velocity_positive_as_press_and_filters_channel(monkeypatch):
     controller = object.__new__(F1Controller)
-    controller.config = make_config(channel=0, pad_notes=tuple(range(10, 26)))
+    controller.config = make_config(channel=0, pad_notes=tuple(range(10, 26)), button_notes={"local": 30, "remote": 31})
     controller.output_name = "F1 out"
     controller.input_name = "F1 in"
     controller._note_to_slot = {note: slot for slot, note in enumerate(controller.config.pad_notes)}
+    controller._note_to_tab = {note: Tab(name) for name, note in controller.config.button_notes.items()}
 
     captured = {}
     monkeypatch.setattr(mido, "open_output", lambda name: StubOutput())
@@ -102,8 +106,11 @@ def test_open_dispatches_note_on_velocity_positive_as_press_and_filters_channel(
 
     monkeypatch.setattr(mido, "open_input", fake_open_input)
 
-    received = []
-    controller.open(lambda slot, pressed: received.append((slot, pressed)))
+    received_pads, received_buttons = [], []
+    controller.open(
+        lambda slot, pressed: received_pads.append((slot, pressed)),
+        lambda tab, pressed: received_buttons.append((tab, pressed)),
+    )
 
     on_message = captured["on_message"]
     on_message(_Message("note_on", 0, 10, 100))  # slot 0 press
@@ -112,8 +119,11 @@ def test_open_dispatches_note_on_velocity_positive_as_press_and_filters_channel(
     on_message(_Message("note_on", 1, 12, 100))  # wrong channel, filtered out
     on_message(_Message("control_change", 0, 10, 100))  # wrong type, filtered out
     on_message(_Message("note_on", 0, 999, 100))  # unmapped note, filtered out
+    on_message(_Message("note_on", 0, 30, 100))  # local button press
+    on_message(_Message("note_off", 0, 31, 64))  # remote button release
 
-    assert received == [(0, True), (0, False), (1, False)]
+    assert received_pads == [(0, True), (0, False), (1, False)]
+    assert received_buttons == [(Tab.LOCAL, True), (Tab.REMOTE, False)]
 
 
 def test_close_blanks_leds_then_zeroes_display_then_closes_ports():
@@ -137,8 +147,32 @@ def test_close_blanks_leds_then_zeroes_display_then_closes_ports():
 
     controller.close()
 
-    # all_off() sends 16 note_on messages, then set_display(0) sends one
-    # control_change, then the input port closes, then the output port closes.
-    assert order[:16] == [("send", "note_on")] * 16
-    assert order[16] == ("send", "control_change")
-    assert order[17:] == [("input_close",), ("output_close",)]
+    # all_off() sends 16 pad + 2 button note_on messages, then set_display(0)
+    # sends one control_change, then the input port closes, then the output.
+    assert order[:18] == [("send", "note_on")] * 18
+    assert order[18] == ("send", "control_change")
+    assert order[19:] == [("input_close",), ("output_close",)]
+
+
+def test_set_button_led_uses_bright_table_when_active():
+    controller = object.__new__(F1Controller)
+    controller.config = make_config(button_notes={"local": 16, "remote": 17}, button_led_velocities={"working": 46}, button_led_velocities_dim={"working": 22})
+    controller._output = StubOutput()
+
+    controller.set_button_led(Tab.REMOTE, "working", active=True)
+
+    message = controller._output.messages[0]
+    assert message.note == 17
+    assert message.velocity == 46
+
+
+def test_set_button_led_uses_dim_table_when_inactive():
+    controller = object.__new__(F1Controller)
+    controller.config = make_config(button_notes={"local": 16, "remote": 17}, button_led_velocities={"working": 46}, button_led_velocities_dim={"working": 22})
+    controller._output = StubOutput()
+
+    controller.set_button_led(Tab.LOCAL, "working", active=False)
+
+    message = controller._output.messages[0]
+    assert message.note == 16
+    assert message.velocity == 22

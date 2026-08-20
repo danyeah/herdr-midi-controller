@@ -32,6 +32,12 @@ def parser():
     return p
 
 
+def _build_adapter(source_config, mock: bool):
+    if mock or source_config.adapter == "mock":
+        return MockAdapter()
+    return HerdrAdapter(source_config)
+
+
 def main():
     args = parser().parse_args()
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO)
@@ -56,7 +62,7 @@ def main():
 
     if args.command == "doctor":
         ctl = F1Controller(config.midi)
-        ctl.open(lambda *_: None)
+        ctl.open(lambda *_: None, lambda *_: None)
         try:
             states = [AgentState.IDLE, AgentState.WORKING, AgentState.BLOCKED, AgentState.DONE, AgentState.UNKNOWN]
             for slot in range(16):
@@ -69,8 +75,15 @@ def main():
         print("Test MIDI completato")
         return
 
-    adapter = MockAdapter() if (args.mock or config.herdr.adapter == "mock") else HerdrAdapter(config.herdr)
-    app = BridgeApp(config, F1Controller(config.midi), adapter, GhosttyFocus(config.desktop, config.herdr.focus_timeout_seconds))
+    local_adapter = _build_adapter(config.herdr.local, args.mock)
+    remote_adapter = _build_adapter(config.herdr.remote, args.mock)
+    app = BridgeApp(
+        config,
+        F1Controller(config.midi),
+        local_adapter,
+        remote_adapter,
+        GhosttyFocus(config.desktop, config.desktop.raise_timeout_seconds),
+    )
     signal.signal(signal.SIGTERM, _on_sigterm)
     try:
         asyncio.run(app.run())

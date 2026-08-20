@@ -4,7 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from threading import Lock
 
-from .models import AgentInfo, AgentState
+from .models import AgentInfo, AgentState, Tab
 from .padmap import PadMap
 
 log = logging.getLogger(__name__)
@@ -35,23 +35,26 @@ class SourceState:
 
 
 class BridgeApp:
-    def __init__(self, config, controller, adapter, focus) -> None:
-        self.config, self.controller, self.adapter, self.focus = config, controller, adapter, focus
-        self._pad_map = PadMap()
-        self._agents: dict[int, AgentInfo] = {}
-        self._pressed: set[int] = set()
+    def __init__(self, config, controller, local_adapter, remote_adapter, focus) -> None:
+        self.config, self.controller, self.focus = config, controller, focus
+        self._adapters = {Tab.LOCAL: local_adapter, Tab.REMOTE: remote_adapter}
+        self._pad_maps = {Tab.LOCAL: PadMap(), Tab.REMOTE: PadMap()}
+        self._sources: dict[Tab, SourceState] = {Tab.LOCAL: SourceState.empty(), Tab.REMOTE: SourceState.empty()}
+        self._active_tab = Tab(config.herdr.default_tab)
+        self._pressed_pads: set[int] = set()
+        self._pressed_buttons: set[Tab] = set()
         self._lock = Lock()
         self._loop: asyncio.AbstractEventLoop | None = None
         self._tick = 0
-        # Dedicated single-worker executor for poll(), kept separate from the
-        # default to_thread pool used by pad-tap legs so a tap storm can never
-        # starve LED refresh.
-        self._poll_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="herdr-poll")
+        # Two workers: local and remote polls run truly concurrently each
+        # tick, kept separate from the default to_thread pool used by tap
+        # legs so a tap storm can never starve LED refresh.
+        self._poll_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="herdr-poll")
 
     async def run(self) -> None:
         self._loop = asyncio.get_running_loop()
         try:
-            self.controller.open(self._on_pad)
+            self.controller.open(self._on_pad, self._on_button)
             self.controller.all_off()
             while True:
                 await self.poll()
@@ -61,57 +64,72 @@ class BridgeApp:
             self.controller.close()
 
     async def poll(self) -> None:
+        local_state, remote_state = await asyncio.gather(self._poll_source(Tab.LOCAL), self._poll_source(Tab.REMOTE))
+        with self._lock:
+            self._sources[Tab.LOCAL] = local_state
+            self._sources[Tab.REMOTE] = remote_state
+        self._render()
+
+    async def _poll_source(self, tab: Tab) -> SourceState:
+        adapter = self._adapters[tab]
+        with self._lock:
+            previous = self._sources[tab]
         try:
             loop = asyncio.get_running_loop()
-            agents = await loop.run_in_executor(self._poll_pool, self.adapter.list_agents)
+            agents = await loop.run_in_executor(self._poll_pool, adapter.list_agents)
         except Exception as exc:  # noqa: BLE001 - keep the hardware bridge alive on adapter failures
-            log.error("Impossibile leggere herdr: %s", exc)
-            self._paint_error()
-            return
-        slot_of = self._pad_map.update([agent.pane_id for agent in agents])
+            log.error("Impossibile leggere herdr (%s): %s", tab.value, exc)
+            return SourceState(previous.agents, previous.working_count, "error", True)
+        pad_map = self._pad_maps[tab]
+        slot_of = pad_map.update([agent.pane_id for agent in agents])
         by_pane = {agent.pane_id: agent for agent in agents}
+        occupied = {slot: by_pane[pane_id] for pane_id, slot in slot_of.items()}
+        working = sum(info.state == AgentState.WORKING for info in occupied.values())
+        return SourceState(occupied, working, aggregate_status_key(agents), False)
+
+    def _render(self) -> None:
         with self._lock:
-            self._agents = {slot: by_pane[pane_id] for pane_id, slot in slot_of.items()}
-            occupied = dict(self._agents)
+            active = self._active_tab
+            sources = dict(self._sources)
+        state = sources[active]
         self._tick += 1
         alt = bool(self._tick % 2)
-        working = 0
-        for slot in range(16):
-            info = occupied.get(slot)
-            self.controller.set_led(slot, info.state if info else AgentState.EMPTY, alt)
-            working += info is not None and info.state == AgentState.WORKING
-        self.controller.set_display(working)
-
-    def _paint_error(self) -> None:
         error_velocity = self.config.midi.led_velocities.get("error", 6)
-        with self._lock:
-            occupied_slots = list(self._agents)
-        for slot in occupied_slots:
-            self.controller.set_raw(slot, error_velocity)
+        for slot in range(16):
+            info = state.agents.get(slot)
+            if state.failed and info is not None:
+                self.controller.set_raw(slot, error_velocity)
+            else:
+                self.controller.set_led(slot, info.state if info else AgentState.EMPTY, alt)
+        self.controller.set_display(state.working_count)
+        for tab, source in sources.items():
+            self.controller.set_button_led(tab, source.status_key, tab == active)
 
     def _on_pad(self, slot, pressed) -> None:
         if self._loop is None:
             return
         with self._lock:
             if pressed:
-                if slot in self._pressed:
+                if slot in self._pressed_pads:
                     return
-                self._pressed.add(slot)
+                self._pressed_pads.add(slot)
             else:
-                self._pressed.discard(slot)
+                self._pressed_pads.discard(slot)
                 return
         asyncio.run_coroutine_threadsafe(self._on_pad_event(slot), self._loop)
 
     async def _on_pad_event(self, slot) -> None:
         with self._lock:
-            info = self._agents.get(slot)
+            active = self._active_tab
+            info = self._sources[active].agents.get(slot)
+            adapter = self._adapters[active]
         if info is None:
             return
-        await asyncio.gather(self._focus_remote(info.pane_id), self._raise_desktop())
+        await asyncio.gather(self._focus_agent(adapter, info.pane_id), self._raise_desktop())
 
-    async def _focus_remote(self, pane_id) -> None:
+    async def _focus_agent(self, adapter, pane_id) -> None:
         try:
-            await asyncio.to_thread(self.adapter.focus_agent, pane_id)
+            await asyncio.to_thread(adapter.focus_agent, pane_id)
         except Exception as exc:  # noqa: BLE001 - a failed leg must not affect the other leg
             log.error("Impossibile impostare il focus herdr su %s: %s", pane_id, exc)
 
@@ -120,3 +138,21 @@ class BridgeApp:
             await asyncio.to_thread(self.focus.raise_window)
         except Exception as exc:  # noqa: BLE001 - a failed leg must not affect the other leg
             log.error("Impossibile attivare la finestra desktop: %s", exc)
+
+    def _on_button(self, tab: Tab, pressed) -> None:
+        if self._loop is None:
+            return
+        with self._lock:
+            if pressed:
+                if tab in self._pressed_buttons:
+                    return
+                self._pressed_buttons.add(tab)
+            else:
+                self._pressed_buttons.discard(tab)
+                return
+        asyncio.run_coroutine_threadsafe(self._on_button_event(tab), self._loop)
+
+    async def _on_button_event(self, tab: Tab) -> None:
+        with self._lock:
+            self._active_tab = tab
+        self._render()

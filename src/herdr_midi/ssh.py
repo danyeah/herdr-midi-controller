@@ -26,3 +26,8 @@ def run_remote(target: str, command: list[str], timeout: float) -> subprocess.Co
 
 def reset_mux() -> None:
     Path(_control_path()).unlink(missing_ok=True)
+
+
+def run_local(command: list[str], timeout: float) -> subprocess.CompletedProcess:
+    argv = [os.path.expanduser(command[0]), *command[1:]]
+    return subprocess.run(argv, capture_output=True, text=True, timeout=timeout, check=False)

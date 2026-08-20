@@ -2,7 +2,7 @@ import asyncio
 import contextlib
 from types import SimpleNamespace
 
-from herdr_midi.app import BridgeApp
+from herdr_midi.app import BridgeApp, SourceState, aggregate_status_key
 from herdr_midi.models import AgentInfo, AgentState
 
 
@@ -195,3 +195,31 @@ def test_run_opens_controller_with_pad_callback_and_closes_on_cancel():
     except RuntimeError:
         shutdown = True
     assert shutdown is True
+
+
+def test_aggregate_status_key_empty_list_is_off():
+    assert aggregate_status_key([]) == "off"
+
+
+def test_aggregate_status_key_priority_order():
+    agents = [
+        AgentInfo("w1:p1", "claude", AgentState.IDLE),
+        AgentInfo("w2:p1", "claude", AgentState.DONE),
+        AgentInfo("w3:p1", "claude", AgentState.WORKING),
+    ]
+    assert aggregate_status_key(agents) == "done"
+
+    agents.append(AgentInfo("w4:p1", "claude", AgentState.BLOCKED))
+    assert aggregate_status_key(agents) == "blocked"
+
+
+def test_aggregate_status_key_falls_back_to_unknown():
+    assert aggregate_status_key([AgentInfo("w1:p1", "claude", AgentState.UNKNOWN)]) == "unknown"
+
+
+def test_source_state_empty_factory():
+    state = SourceState.empty()
+    assert state.agents == {}
+    assert state.working_count == 0
+    assert state.status_key == "off"
+    assert state.failed is False

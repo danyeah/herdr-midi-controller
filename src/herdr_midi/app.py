@@ -1,12 +1,37 @@
 import asyncio
 import logging
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from threading import Lock
 
 from .models import AgentInfo, AgentState
 from .padmap import PadMap
 
 log = logging.getLogger(__name__)
+
+_STATUS_PRIORITY = ("blocked", "done", "working", "idle", "unknown")
+
+
+def aggregate_status_key(agents: list[AgentInfo]) -> str:
+    if not agents:
+        return "off"
+    present = {agent.state.value for agent in agents}
+    for key in _STATUS_PRIORITY:
+        if key in present:
+            return key
+    return "off"
+
+
+@dataclass(frozen=True, slots=True)
+class SourceState:
+    agents: dict[int, AgentInfo]
+    working_count: int
+    status_key: str
+    failed: bool
+
+    @staticmethod
+    def empty() -> "SourceState":
+        return SourceState({}, 0, "off", False)
 
 
 class BridgeApp:

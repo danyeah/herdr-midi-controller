@@ -82,7 +82,7 @@ def main():
         F1Controller(config.midi),
         local_adapter,
         remote_adapter,
-        GhosttyFocus(config.desktop, config.desktop.raise_timeout_seconds),
+        GhosttyFocus(config.desktop),
     )
     signal.signal(signal.SIGTERM, _on_sigterm)
     try:

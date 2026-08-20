@@ -92,6 +92,9 @@ class BridgeApp:
             active = self._active_tab
             sources = dict(self._sources)
         state = sources[active]
+        # safe unlocked: _render only ever runs on the event-loop thread (directly from
+        # poll(), or via _on_button_event() scheduled with run_coroutine_threadsafe),
+        # never concurrently from two threads.
         self._tick += 1
         alt = bool(self._tick % 2)
         error_velocity = self.config.midi.led_velocities.get("error", 6)

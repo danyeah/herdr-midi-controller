@@ -14,7 +14,7 @@ def test_raise_window_activates_configured_app(monkeypatch):
 
     monkeypatch.setattr(subprocess, "run", fake_run)
 
-    GhosttyFocus(DesktopConfig("Ghostty", raise_timeout_seconds=5.0), timeout_seconds=5.0).raise_window()
+    GhosttyFocus(DesktopConfig("Ghostty", raise_timeout_seconds=5.0)).raise_window()
 
     assert captured["argv"] == ["osascript", "-e", 'tell application "Ghostty" to activate']
     assert captured["kwargs"]["timeout"] == 5.0
@@ -25,7 +25,7 @@ def test_raise_window_is_noop_when_app_name_empty(monkeypatch):
     calls = []
     monkeypatch.setattr(subprocess, "run", lambda *a, **k: calls.append(a))
 
-    GhosttyFocus(DesktopConfig("", raise_timeout_seconds=5.0), timeout_seconds=5.0).raise_window()
+    GhosttyFocus(DesktopConfig("", raise_timeout_seconds=5.0)).raise_window()
 
     assert calls == []
 
@@ -37,7 +37,7 @@ def test_raise_window_propagates_timeout(monkeypatch):
     monkeypatch.setattr(subprocess, "run", raise_timeout)
 
     try:
-        GhosttyFocus(DesktopConfig("Ghostty", raise_timeout_seconds=5.0), timeout_seconds=5.0).raise_window()
+        GhosttyFocus(DesktopConfig("Ghostty", raise_timeout_seconds=5.0)).raise_window()
         raised = False
     except subprocess.TimeoutExpired:
         raised = True

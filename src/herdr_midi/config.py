@@ -48,18 +48,21 @@ class AppConfig:
     desktop: DesktopConfig
 
 
-def _load_herdr_source(raw: dict) -> HerdrSourceConfig:
+def _load_herdr_source(raw: dict, name: str) -> HerdrSourceConfig:
     poll_timeout = float(raw.get("poll_timeout_seconds", 2.0))
     if poll_timeout <= 0:
-        raise ValueError("herdr.<source>.poll_timeout_seconds deve essere positivo")
+        raise ValueError(f"herdr.{name}.poll_timeout_seconds deve essere positivo")
     focus_timeout = float(raw.get("focus_timeout_seconds", 5.0))
     if focus_timeout <= 0:
-        raise ValueError("herdr.<source>.focus_timeout_seconds deve essere positivo")
+        raise ValueError(f"herdr.{name}.focus_timeout_seconds deve essere positivo")
     failures_before_reconnect = int(raw.get("failures_before_reconnect", 3))
     if failures_before_reconnect < 1:
-        raise ValueError("herdr.<source>.failures_before_reconnect deve essere almeno 1")
+        raise ValueError(f"herdr.{name}.failures_before_reconnect deve essere almeno 1")
+    adapter = str(raw.get("adapter", "local" if name == "local" else "ssh"))
+    if adapter not in ("local", "ssh", "mock"):
+        raise ValueError(f'herdr.{name}.adapter deve essere "local", "ssh" o "mock"')
     return HerdrSourceConfig(
-        str(raw.get("adapter", "ssh")),
+        adapter,
         str(raw.get("ssh_target", "")),
         str(raw.get("command", "")),
         poll_timeout,
@@ -85,6 +88,8 @@ def load_config(path: Path) -> AppConfig:
     notes = tuple(int(n) for n in midi["pad_notes"])
     if len(notes) != 16 or len(set(notes)) != 16:
         raise ValueError("midi.pad_notes deve contenere 16 note uniche")
+    if not all(0 <= n <= 127 for n in notes):
+        raise ValueError("midi.pad_notes deve contenere valori MIDI validi (0-127)")
     velocities = {str(k): int(v) for k, v in midi["led_velocities"].items()}
     blink = {str(k): int(v) for k, v in midi.get("led_velocities_blink", {}).items()}
 
@@ -95,6 +100,8 @@ def load_config(path: Path) -> AppConfig:
         raise ValueError("midi.button_notes deve avere due note diverse")
     if set(button_notes.values()) & set(notes):
         raise ValueError("midi.button_notes non può sovrapporsi a midi.pad_notes")
+    if not all(0 <= n <= 127 for n in button_notes.values()):
+        raise ValueError("midi.button_notes deve contenere valori MIDI validi (0-127)")
     button_velocities = {str(k): int(v) for k, v in midi.get("button_led_velocities", {}).items()}
     button_velocities_dim = {str(k): int(v) for k, v in midi.get("button_led_velocities_dim", {}).items()}
 
@@ -119,8 +126,8 @@ def load_config(path: Path) -> AppConfig:
             button_velocities_dim,
         ),
         HerdrConfig(
-            _load_herdr_source(herdr.get("local", {})),
-            _load_herdr_source(herdr.get("remote", {})),
+            _load_herdr_source(herdr.get("local", {}), "local"),
+            _load_herdr_source(herdr.get("remote", {}), "remote"),
             poll_interval,
             default_tab,
         ),

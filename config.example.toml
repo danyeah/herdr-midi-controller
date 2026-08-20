@@ -19,7 +19,7 @@ error = 6
 blocked = 0
 
 [midi.button_led_velocities]
-off = 0
+off = 3                    # dim white/idle glow, not a real color: keeps the active tab visible when empty
 idle = 44
 working = 46
 blocked = 10

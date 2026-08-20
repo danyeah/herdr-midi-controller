@@ -4,6 +4,7 @@ output_port_contains = "Traktor Kontrol F1"
 channel = 0
 display_cc = 41
 pad_notes = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+button_notes = { local = 16, remote = 17 }   # calibrate with `monitor-midi`; must not overlap pad_notes
 
 [midi.led_velocities]
 off = 0
@@ -17,14 +18,43 @@ error = 6
 [midi.led_velocities_blink]
 blocked = 0
 
+[midi.button_led_velocities]
+off = 0
+idle = 44
+working = 46
+blocked = 10
+done = 28
+unknown = 59
+error = 6
+
+[midi.button_led_velocities_dim]
+off = 0
+idle = 20
+working = 22
+blocked = 5
+done = 14
+unknown = 30
+error = 3
+
 [herdr]
+poll_interval_seconds = 0.5
+default_tab = "remote"     # "local" | "remote"
+
+[herdr.local]
+adapter = "local"          # "local" | "mock"
+command = "~/.local/bin/herdr"
+poll_timeout_seconds = 2.0
+focus_timeout_seconds = 5.0
+failures_before_reconnect = 3
+
+[herdr.remote]
 adapter = "ssh"            # "ssh" | "mock"
 ssh_target = "dab0x1"
-remote_command = "~/.local/bin/herdr"
-poll_interval_seconds = 0.5
+command = "~/.local/bin/herdr"
 poll_timeout_seconds = 2.0
 focus_timeout_seconds = 5.0
 failures_before_reconnect = 3
 
 [desktop]
 app_name = "Ghostty"       # "" disables the raise-window leg
+raise_timeout_seconds = 5.0

@@ -12,22 +12,33 @@ class MidiConfig:
     pad_notes: tuple[int, ...]
     led_velocities: dict[str, int]
     led_velocities_blink: dict[str, int]
+    button_notes: dict[str, int]
+    button_led_velocities: dict[str, int]
+    button_led_velocities_dim: dict[str, int]
 
 
 @dataclass(frozen=True)
-class HerdrConfig:
+class HerdrSourceConfig:
     adapter: str
     ssh_target: str
-    remote_command: str
-    poll_interval_seconds: float
+    command: str
     poll_timeout_seconds: float
     focus_timeout_seconds: float
     failures_before_reconnect: int
 
 
 @dataclass(frozen=True)
+class HerdrConfig:
+    local: HerdrSourceConfig
+    remote: HerdrSourceConfig
+    poll_interval_seconds: float
+    default_tab: str
+
+
+@dataclass(frozen=True)
 class DesktopConfig:
     app_name: str
+    raise_timeout_seconds: float
 
 
 @dataclass(frozen=True)
@@ -35,6 +46,26 @@ class AppConfig:
     midi: MidiConfig
     herdr: HerdrConfig
     desktop: DesktopConfig
+
+
+def _load_herdr_source(raw: dict) -> HerdrSourceConfig:
+    poll_timeout = float(raw.get("poll_timeout_seconds", 2.0))
+    if poll_timeout <= 0:
+        raise ValueError("herdr.<source>.poll_timeout_seconds deve essere positivo")
+    focus_timeout = float(raw.get("focus_timeout_seconds", 5.0))
+    if focus_timeout <= 0:
+        raise ValueError("herdr.<source>.focus_timeout_seconds deve essere positivo")
+    failures_before_reconnect = int(raw.get("failures_before_reconnect", 3))
+    if failures_before_reconnect < 1:
+        raise ValueError("herdr.<source>.failures_before_reconnect deve essere almeno 1")
+    return HerdrSourceConfig(
+        str(raw.get("adapter", "ssh")),
+        str(raw.get("ssh_target", "")),
+        str(raw.get("command", "")),
+        poll_timeout,
+        focus_timeout,
+        failures_before_reconnect,
+    )
 
 
 def load_config(path: Path) -> AppConfig:
@@ -57,18 +88,22 @@ def load_config(path: Path) -> AppConfig:
     velocities = {str(k): int(v) for k, v in midi["led_velocities"].items()}
     blink = {str(k): int(v) for k, v in midi.get("led_velocities_blink", {}).items()}
 
+    button_notes = {str(k): int(v) for k, v in midi["button_notes"].items()}
+    if set(button_notes) != {"local", "remote"}:
+        raise ValueError('midi.button_notes deve avere esattamente le chiavi "local" e "remote"')
+    if len(set(button_notes.values())) != 2:
+        raise ValueError("midi.button_notes deve avere due note diverse")
+    if set(button_notes.values()) & set(notes):
+        raise ValueError("midi.button_notes non può sovrapporsi a midi.pad_notes")
+    button_velocities = {str(k): int(v) for k, v in midi.get("button_led_velocities", {}).items()}
+    button_velocities_dim = {str(k): int(v) for k, v in midi.get("button_led_velocities_dim", {}).items()}
+
     poll_interval = float(herdr.get("poll_interval_seconds", 0.5))
     if poll_interval <= 0:
         raise ValueError("herdr.poll_interval_seconds deve essere positivo")
-    poll_timeout = float(herdr.get("poll_timeout_seconds", 2.0))
-    if poll_timeout <= 0:
-        raise ValueError("herdr.poll_timeout_seconds deve essere positivo")
-    focus_timeout = float(herdr.get("focus_timeout_seconds", 5.0))
-    if focus_timeout <= 0:
-        raise ValueError("herdr.focus_timeout_seconds deve essere positivo")
-    failures_before_reconnect = int(herdr.get("failures_before_reconnect", 3))
-    if failures_before_reconnect < 1:
-        raise ValueError("herdr.failures_before_reconnect deve essere almeno 1")
+    default_tab = str(herdr.get("default_tab", "remote"))
+    if default_tab not in ("local", "remote"):
+        raise ValueError('herdr.default_tab deve essere "local" o "remote"')
 
     return AppConfig(
         MidiConfig(
@@ -79,15 +114,18 @@ def load_config(path: Path) -> AppConfig:
             notes,
             velocities,
             blink,
+            button_notes,
+            button_velocities,
+            button_velocities_dim,
         ),
         HerdrConfig(
-            str(herdr.get("adapter", "ssh")),
-            str(herdr.get("ssh_target", "")),
-            str(herdr.get("remote_command", "")),
+            _load_herdr_source(herdr.get("local", {})),
+            _load_herdr_source(herdr.get("remote", {})),
             poll_interval,
-            poll_timeout,
-            focus_timeout,
-            failures_before_reconnect,
+            default_tab,
         ),
-        DesktopConfig(str(desktop.get("app_name", ""))),
+        DesktopConfig(
+            str(desktop.get("app_name", "")),
+            float(desktop.get("raise_timeout_seconds", 5.0)),
+        ),
     )

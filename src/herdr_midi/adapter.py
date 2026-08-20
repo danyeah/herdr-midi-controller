@@ -2,20 +2,23 @@ import json
 import logging
 import subprocess
 
-from .config import HerdrConfig
+from .config import HerdrSourceConfig
 from .models import AgentInfo, AgentState
-from .ssh import reset_mux, run_remote
+from .ssh import reset_mux, run_local, run_remote
 
 log = logging.getLogger(__name__)
 
 
 class HerdrAdapter:
-    def __init__(self, config: HerdrConfig):
+    def __init__(self, config: HerdrSourceConfig):
         self.config = config
         self._consecutive_failures = 0
 
     def _run(self, *args: str, timeout: float) -> subprocess.CompletedProcess:
-        return run_remote(self.config.ssh_target, [self.config.remote_command, *args], timeout)
+        cmd = [self.config.command, *args]
+        if self.config.adapter == "local":
+            return run_local(cmd, timeout)
+        return run_remote(self.config.ssh_target, cmd, timeout)
 
     def list_agents(self) -> list[AgentInfo]:
         try:
@@ -66,7 +69,8 @@ class HerdrAdapter:
     def _register_failure(self) -> None:
         self._consecutive_failures += 1
         if self._consecutive_failures >= self.config.failures_before_reconnect:
-            reset_mux()
+            if self.config.adapter == "ssh":
+                reset_mux()
             self._consecutive_failures = 0
 
 

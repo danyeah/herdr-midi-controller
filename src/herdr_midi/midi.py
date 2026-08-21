@@ -57,11 +57,10 @@ class F1Controller:
             velocity = self.config.led_velocities.get(key, 0)
         self.set_raw(slot, velocity)
 
-    def set_button_led(self, tab: Tab, status_key: str, active: bool):
+    def set_button_raw(self, tab: Tab, velocity: int):
+        """Send a velocity straight through to a tab button, single-color LED — no palette to resolve."""
         if self._output is None:
             return
-        table = self.config.button_led_velocities if active else self.config.button_led_velocities_dim
-        velocity = table.get(status_key, 0)
         note = self.config.button_notes[tab.value]
         self._output.send(mido.Message("note_on", channel=self.config.channel, note=note, velocity=velocity))
 
@@ -83,7 +82,7 @@ class F1Controller:
         for slot in range(16):
             self.set_led(slot, AgentState.EMPTY)
         for tab in Tab:
-            self.set_button_led(tab, "off", False)
+            self.set_button_raw(tab, 0)
 
     def close(self):
         if self._output:

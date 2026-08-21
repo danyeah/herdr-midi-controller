@@ -19,22 +19,11 @@ error = 6
 blocked = 0
 
 [midi.button_led_velocities]
-off = 3                    # dim white/idle glow, not a real color: keeps the active tab visible when empty
-idle = 44
-working = 46
-blocked = 10
-done = 28
-unknown = 59
-error = 6
-
-[midi.button_led_velocities_dim]
-off = 0
-idle = 20
-working = 22
-blocked = 5
-done = 14
-unknown = 30
-error = 3
+# these 4 buttons are single-color (no RGB like the pads), so status is
+# communicated by blink instead of color: on/off/dim, not a per-state palette.
+on = 127                   # active tab, healthy — steady on; also the "bright" side of blocked/error blink
+off = 0                    # inactive tab, healthy — steady off; also the "off" side of every blink
+dim = 20                   # inactive tab, blocked/error — weaker blink than the active tab's
 
 [herdr]
 poll_interval_seconds = 0.5

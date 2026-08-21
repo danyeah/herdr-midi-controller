@@ -105,8 +105,18 @@ class BridgeApp:
             else:
                 self.controller.set_led(slot, info.state if info else AgentState.EMPTY, alt)
         self.controller.set_display(state.working_count)
+        # buttons are single-color LEDs (no palette): status is conveyed only by
+        # blink (blocked/error) vs steady, active tab by full brightness vs dim/off.
+        on = self.config.midi.button_led_velocities.get("on", 0)
+        off = self.config.midi.button_led_velocities.get("off", 0)
+        dim = self.config.midi.button_led_velocities.get("dim", 0)
         for tab, source in sources.items():
-            self.controller.set_button_led(tab, source.status_key, tab == active)
+            is_active = tab == active
+            if source.status_key in ("blocked", "error"):
+                velocity = (on if is_active else dim) if alt else off
+            else:
+                velocity = on if is_active else off
+            self.controller.set_button_raw(tab, velocity)
 
     def _on_pad(self, slot, pressed) -> None:
         if self._loop is None:

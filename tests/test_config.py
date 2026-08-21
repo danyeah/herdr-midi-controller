@@ -12,8 +12,9 @@ def test_example_config_loads():
     assert config.midi.led_velocities["working"] == 46
     assert config.midi.led_velocities_blink["blocked"] == 0
     assert config.midi.button_notes == {"local": 16, "remote": 17}
-    assert config.midi.button_led_velocities["working"] == 46
-    assert config.midi.button_led_velocities_dim["working"] == 22
+    assert config.midi.button_led_velocities["on"] == 127
+    assert config.midi.button_led_velocities["off"] == 0
+    assert config.midi.button_led_velocities["dim"] == 20
 
     assert config.herdr.poll_interval_seconds == 0.5
     assert config.herdr.default_tab == "remote"

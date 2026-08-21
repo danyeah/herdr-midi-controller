@@ -24,7 +24,6 @@ def make_config(**overrides):
         "led_velocities_blink": {},
         "button_notes": {"local": 16, "remote": 17},
         "button_led_velocities": {},
-        "button_led_velocities_dim": {},
     }
     defaults.update(overrides)
     return MidiConfig(**defaults)
@@ -154,25 +153,14 @@ def test_close_blanks_leds_then_zeroes_display_then_closes_ports():
     assert order[19:] == [("input_close",), ("output_close",)]
 
 
-def test_set_button_led_uses_bright_table_when_active():
+def test_set_button_raw_sends_note_on_with_exact_velocity_to_the_tabs_note():
     controller = object.__new__(F1Controller)
-    controller.config = make_config(button_notes={"local": 16, "remote": 17}, button_led_velocities={"working": 46}, button_led_velocities_dim={"working": 22})
+    controller.config = make_config(button_notes={"local": 16, "remote": 17})
     controller._output = StubOutput()
 
-    controller.set_button_led(Tab.REMOTE, "working", active=True)
+    controller.set_button_raw(Tab.REMOTE, 127)
 
     message = controller._output.messages[0]
+    assert message.type == "note_on"
     assert message.note == 17
-    assert message.velocity == 46
-
-
-def test_set_button_led_uses_dim_table_when_inactive():
-    controller = object.__new__(F1Controller)
-    controller.config = make_config(button_notes={"local": 16, "remote": 17}, button_led_velocities={"working": 46}, button_led_velocities_dim={"working": 22})
-    controller._output = StubOutput()
-
-    controller.set_button_led(Tab.LOCAL, "working", active=False)
-
-    message = controller._output.messages[0]
-    assert message.note == 16
-    assert message.velocity == 22
+    assert message.velocity == 127

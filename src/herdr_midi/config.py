@@ -14,7 +14,6 @@ class MidiConfig:
     led_velocities_blink: dict[str, int]
     button_notes: dict[str, int]
     button_led_velocities: dict[str, int]
-    button_led_velocities_dim: dict[str, int]
 
 
 @dataclass(frozen=True)
@@ -103,7 +102,6 @@ def load_config(path: Path) -> AppConfig:
     if not all(0 <= n <= 127 for n in button_notes.values()):
         raise ValueError("midi.button_notes deve contenere valori MIDI validi (0-127)")
     button_velocities = {str(k): int(v) for k, v in midi.get("button_led_velocities", {}).items()}
-    button_velocities_dim = {str(k): int(v) for k, v in midi.get("button_led_velocities_dim", {}).items()}
 
     poll_interval = float(herdr.get("poll_interval_seconds", 0.5))
     if poll_interval <= 0:
@@ -123,7 +121,6 @@ def load_config(path: Path) -> AppConfig:
             blink,
             button_notes,
             button_velocities,
-            button_velocities_dim,
         ),
         HerdrConfig(
             _load_herdr_source(herdr.get("local", {}), "local"),

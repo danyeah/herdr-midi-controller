@@ -24,8 +24,8 @@ class StubController:
     def set_raw(self, slot, velocity):
         self.raw[slot] = velocity
 
-    def set_button_led(self, tab, status_key, active):
-        self.buttons[tab] = (status_key, active)
+    def set_button_raw(self, tab, velocity):
+        self.buttons[tab] = velocity
 
     def set_display(self, value):
         self.display = value
@@ -65,7 +65,7 @@ class StubFocus:
 
 def make_config(default_tab="remote"):
     return SimpleNamespace(
-        midi=SimpleNamespace(led_velocities={"error": 6}),
+        midi=SimpleNamespace(led_velocities={"error": 6}, button_led_velocities={"on": 100, "off": 0, "dim": 20}),
         herdr=SimpleNamespace(default_tab=default_tab, poll_interval_seconds=0.01),
     )
 
@@ -114,12 +114,12 @@ def test_poll_gathers_both_sources_and_renders_only_active_tab():
         default_tab="remote",
     )
 
-    asyncio.run(app.poll())
+    asyncio.run(app.poll())  # tick=1, alt=True
 
     assert controller.leds[0] == AgentState.BLOCKED  # remote is the active tab
     assert controller.display == 0  # remote has no working agents
-    assert controller.buttons[Tab.LOCAL] == ("working", False)
-    assert controller.buttons[Tab.REMOTE] == ("blocked", True)
+    assert controller.buttons[Tab.LOCAL] == 0  # healthy + inactive -> off
+    assert controller.buttons[Tab.REMOTE] == 100  # blocked + active, alt=True -> on
 
 
 def test_poll_failure_in_one_source_does_not_affect_the_other():
@@ -129,11 +129,11 @@ def test_poll_failure_in_one_source_does_not_affect_the_other():
         default_tab="local",
     )
 
-    asyncio.run(app.poll())
+    asyncio.run(app.poll())  # tick=1, alt=True
 
     assert controller.leds[0] == AgentState.WORKING  # local unaffected by remote failure
-    assert controller.buttons[Tab.REMOTE] == ("error", False)
-    assert controller.buttons[Tab.LOCAL] == ("working", True)
+    assert controller.buttons[Tab.REMOTE] == 20  # error + inactive, alt=True -> dim
+    assert controller.buttons[Tab.LOCAL] == 100  # healthy + active -> on
 
 
 def test_poll_failure_paints_error_on_occupied_slots_of_active_tab():
@@ -141,15 +141,59 @@ def test_poll_failure_paints_error_on_occupied_slots_of_active_tab():
         remote_agents=[AgentInfo("r1:p1", "claude", AgentState.WORKING)],
         default_tab="remote",
     )
-    asyncio.run(app.poll())
+    asyncio.run(app.poll())  # tick=1
     assert controller.display == 1
 
     remote_adapter.fail = True
-    asyncio.run(app.poll())
+    asyncio.run(app.poll())  # tick=2, alt=False
 
     assert controller.raw[0] == 6
     assert controller.display == 1  # last known count re-sent, unchanged visually
-    assert controller.buttons[Tab.REMOTE] == ("error", True)
+    assert controller.buttons[Tab.REMOTE] == 0  # error + active, alt=False -> off (blinking)
+
+
+def test_render_blinks_active_blocked_button_between_on_and_off():
+    app, controller, *_ = make_app(
+        remote_agents=[AgentInfo("r1:p1", "claude", AgentState.BLOCKED)],
+        default_tab="remote",
+    )
+
+    asyncio.run(app.poll())  # tick=1, alt=True -> on
+    first = controller.buttons[Tab.REMOTE]
+    asyncio.run(app.poll())  # tick=2, alt=False -> off
+    second = controller.buttons[Tab.REMOTE]
+
+    assert first == 100
+    assert second == 0
+
+
+def test_render_blinks_inactive_blocked_button_between_dim_and_off():
+    app, controller, *_ = make_app(
+        local_agents=[AgentInfo("l1:p1", "claude", AgentState.BLOCKED)],
+        default_tab="remote",
+    )
+
+    asyncio.run(app.poll())  # tick=1, alt=True -> dim
+    first = controller.buttons[Tab.LOCAL]
+    asyncio.run(app.poll())  # tick=2, alt=False -> off
+    second = controller.buttons[Tab.LOCAL]
+
+    assert first == 20
+    assert second == 0
+
+
+def test_render_healthy_button_is_steady_not_blinking():
+    app, controller, *_ = make_app(
+        remote_agents=[AgentInfo("r1:p1", "claude", AgentState.WORKING)],
+        default_tab="remote",
+    )
+
+    asyncio.run(app.poll())
+    first = controller.buttons[Tab.REMOTE]
+    asyncio.run(app.poll())
+    second = controller.buttons[Tab.REMOTE]
+
+    assert first == second == 100  # active + healthy stays fixed "on", no blink
 
 
 def test_on_button_event_switches_active_tab_and_rerenders_without_polling():
@@ -163,8 +207,8 @@ def test_on_button_event_switches_active_tab_and_rerenders_without_polling():
     asyncio.run(app._on_button_event(Tab.LOCAL))
 
     assert controller.leds[0] == AgentState.IDLE  # now showing local
-    assert controller.buttons[Tab.LOCAL] == ("idle", True)
-    assert controller.buttons[Tab.REMOTE] == ("done", False)
+    assert controller.buttons[Tab.LOCAL] == 100  # healthy + active -> on, regardless of alt
+    assert controller.buttons[Tab.REMOTE] == 0  # healthy + inactive -> off, regardless of alt
 
 
 def test_on_pad_event_uses_active_tab_adapter():
